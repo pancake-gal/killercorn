@@ -16,7 +16,7 @@ import { atCrewSwapPoint, spawnWorld, spawnWorldFromInit, stepWorld, configsForC
 import { inRoyaleRing, ROYALE_MEMBERS } from '@/entities/boss/royale';
 import { MAX_HEALTH } from '@/entities/player/player';
 import { PICKUP_CONFIG } from '@/entities/collectible/pickup';
-import { DEFAULT_CHARACTER } from '@/entities/player/characters';
+import { DEFAULT_CHARACTER, selectableCharacters } from '@/entities/player/characters';
 import { KERNEL_CREEP_CONFIG } from '@/entities/enemy/kernel';
 import { SQUIRREL_CONFIG } from '@/entities/enemy/squirrel';
 import { SPIKED_CORN_CONFIG } from '@/entities/projectile/spikedCorn';
@@ -64,7 +64,7 @@ import {
 } from '@/render/finale';
 import { type InputFrame } from '@/core/replay';
 import { SCENE } from './keys';
-import { intent, snapshot, touch } from '@/ui/chrome/bus';
+import { breakPanelOpen, intent, keyboardBindings, snapshot, touch } from '@/ui/chrome/bus';
 import { toCampaignChromeState } from '@/ui/chrome/campaignState';
 import { publishCampaignTitle, publishSavedTitle } from '@/ui/chrome/campaignNavigation';
 import {
@@ -100,9 +100,9 @@ import { loadRoyaleRecord, saveRoyaleRecord } from '@/royale/record';
 import { freshRoyaleSeed } from './play/royaleSeed';
 import { completeStageScore } from '@/score/complete';
 import { loadHighScores, saveHighScores } from '@/score/highScores';
-import { gamepadActions, loadBindings, type DeviceActions } from '@/input/actions';
+import { gamepadActions, type DeviceActions } from '@/input/actions';
 import { cameraBoundsForViewport, stepCameraShake } from './play/camera';
-import { hudSafeInsets, readSafeInsets } from './play/safeArea';
+import { hudSafeInsets, hudScale, readSafeInsets } from './play/safeArea';
 import { platformUnderlayFor } from './play/platformArt';
 import { parallaxPlacement } from './parallax';
 import { pitVisualFor } from './play/pitArt';
@@ -252,9 +252,10 @@ export class PlayScene extends Phaser.Scene {
   private powerChip!: Phaser.GameObjects.Text; // selected crew power and its charges/cooldown
   private livesText!: Phaser.GameObjects.Text; // top-right player readout: remaining lives ("TRIES x3")
   private healthPips: Phaser.GameObjects.Rectangle[] = []; // top-right health bar (one pip per hit-point)
-  private rightHud: { obj: Phaser.GameObjects.Components.Transform; inset: number }[] = []; // re-pinned on resize
-  private leftHud: Phaser.GameObjects.Components.Transform[] = []; // shifted clear of a left notch
-  private hudLeft = 0; // safe-area offset (game px) currently applied to the left HUD
+  private rightHud!: Phaser.GameObjects.Container;
+  private leftHud!: Phaser.GameObjects.Container;
+  private crewHud!: Phaser.GameObjects.Container;
+  private hudRowWidth = 0;
   private banner!: Phaser.GameObjects.Text;
   private startLives = INITIAL_LIVES; // lives the run enters this stage with (carried across stages)
   private gameOverShown = false; // latch so the game-over overlay is built once
@@ -416,44 +417,55 @@ export class PlayScene extends Phaser.Scene {
     this.finaleCreditsPublished = false;
   }
 
-  preload(): void {
-    // Loading screen: the title splash (cached from TitleScene) + a loading line while this arena's
-    // gameplay + audio assets stream in, so the title→play handoff is never a blank frame. Cleared
-    // on load complete (create() rebuilds the scene). Skipped on a bare/dev boot (splash not cached).
-    if (this.textures.exists('title-splash')) {
-      const splash = this.add.image(this.scale.width / 2, this.scale.height / 2, 'title-splash').setDepth(DEPTH.card);
-      const src = this.textures.get('title-splash').getSourceImage();
-      splash.setScale(Math.max(this.scale.width / (src.width || 1), this.scale.height / (src.height || 1)));
-      const loading = this.add
-        .text(this.scale.width / 2, this.scale.height - 40, STRINGS.loading, { fontFamily: 'system-ui, sans-serif', fontSize: '20px', fontStyle: '800', color: regimeCanvas().text })
-        .setOrigin(0.5, 0.5)
-        .setDepth(DEPTH.card);
-      this.load.once(Phaser.Loader.Events.COMPLETE, () => {
-        splash.destroy();
-        loading.destroy();
-      });
-    }
+  // A restarted scene can still hold the previous world. Keep it inert until the new art is ready.
+  private pendingImages: string[] = [];
 
-    // Our frames are SEPARATE files (one pose each) — load every gameplay image as its own texture
-    // keyed by manifest id. Phaser skips keys already cached on restart.
-    for (const id of gameplayAssetIdsFor(this.level, this.characterId, this.session.activePower, this.session.rescuedCrew, this.canSwitchCharacters)) {
-      if (!this.textures.exists(id)) this.load.image(id, assetPath(id));
-    }
-    // A boss arena flashes an intro card (a poster, not a gameplay asset) — load THIS arena's card
-    // (single boss or team) so showBossCard never requests an unloaded texture.
+  private stageTitle(): string {
+    return STRINGS[(this.level.titleId ?? 'world1') as keyof typeof STRINGS] ?? STRINGS.world1;
+  }
+
+  preload(): void {
+    const kid = selectableCharacters(true).find((entry) => entry.id === this.characterId)?.title ?? this.characterId;
+    const stage = this.stageTitle();
+    const showProgress = (progress: number) => snapshot.set({ view: 'level', loading: { kid, stage, progress } });
+    showProgress(0);
+    this.load.on(Phaser.Loader.Events.PROGRESS, showProgress);
+    this.load.once(Phaser.Loader.Events.COMPLETE, () => this.load.off(Phaser.Loader.Events.PROGRESS, showProgress));
+
     const art = artSetFor(this.level);
     const card = art.boss?.card ?? art.teamBoss?.card;
-    if (card) this.load.image(card, assetPath(card));
-    const sfx = ['ui', 'land', 'jump', 'collect', 'hurt', 'squish', 'swing', 'boss-roar', 'throw', 'box-break', 'power-up', 'free-ally', 'rage-roar', 'hop-thud', 'boss-windup', 'slam-thud', 'boss-defeat'];
+    const ids = gameplayAssetIdsFor(this.level, this.characterId, this.session.activePower, this.session.rescuedCrew, this.canSwitchCharacters);
+    this.pendingImages = [...ids, ...(card ? [card] : [])].filter((id) => !this.textures.exists(id));
+    for (const id of this.pendingImages) this.load.image(id, assetPath(id));
+    // Keep the arena tells and music ready before a fight. Fields can start while their loop loads.
+    const arena = art.boss || art.teamBoss;
     AudioBus.preload(this, [
-      art.theme,
+      'ui', 'land', 'jump', 'collect', 'hurt', 'squish', 'swing', 'throw', 'box-break', 'power-up', 'free-ally',
+      ...(arena ? [art.theme, 'boss-roar', 'rage-roar', 'hop-thud', 'boss-windup', 'slam-thud', 'boss-defeat'] : []),
       ...(art.rageTheme ? [art.rageTheme] : []),
       ...(art.victoryTheme ? [art.victoryTheme] : []),
-      ...sfx,
     ]);
   }
 
   create(): void {
+    // A failed fetch or decode leaves no texture. Preserve the exact entry data, including replays,
+    // and retry just the missing art. A device without audio can still play.
+    if (this.pendingImages.some((id) => !this.textures.exists(id))) {
+      const loading = snapshot.get().loading!;
+      snapshot.set({ view: 'level', loading: { ...loading, failed: true } });
+      const offRetry = intent.on((i) => {
+        if (i.type !== 'retry-load' && i.type !== 'quit-title') return;
+        offRetry();
+        if (i.type === 'retry-load') this.scene.restart(this.scene.settings.data);
+        else {
+          publishSavedTitle(loadCampaign(), false);
+          this.scene.start(SCENE.title);
+        }
+      });
+      this.events.once(Phaser.Scenes.Events.SHUTDOWN, offRetry);
+      return;
+    }
+    this.pendingImages = [];
     // A team arena is a boss arena too — drive the boss regime (accent) off either kind.
     applyRegime(this.level.boss || this.level.teamBoss ? 'boss' : 'level');
     this.art = artSetFor(this.level);
@@ -620,7 +632,11 @@ export class PlayScene extends Phaser.Scene {
     // arena — the boss romp in an arena, the bouncy farm theme otherwise. On a scene restart the
     // old bus is torn down on SHUTDOWN, so the previous track stops before the new one starts.
     this.audio = new AudioBus(this);
-    this.audio.playMusic(this.art.theme, { startFraction: this.art.themeStartFraction });
+    if (this.art.boss || this.art.teamBoss) {
+      this.audio.playMusic(this.art.theme, { startFraction: this.art.themeStartFraction });
+    } else {
+      this.audio.playFieldMusic(this.art.theme, this.art.themeStartFraction);
+    }
 
     // Good cobs (pickups). Tracked so update() can hide one the instant it is collected.
     this.cobSprites = this.world.collectibles.map((cob) => {
@@ -701,7 +717,7 @@ export class PlayScene extends Phaser.Scene {
     this.cameras.main.startFollow(this.playerSprite, true, 0.12, 0.12);
     this.cameras.main.setFollowOffset(0, 0); // reset the lookahead/shake channel (item 7; scene reused)
 
-    const title = STRINGS[(this.level.titleId ?? 'world1') as keyof typeof STRINGS] ?? STRINGS.world1;
+    const title = this.stageTitle();
     const titleText = this.add
       .text(20, 18, title, {
         fontFamily: 'system-ui, sans-serif',
@@ -814,20 +830,23 @@ export class PlayScene extends Phaser.Scene {
         .setOrigin(0, 0)
         .setDepth(DEPTH.hud),
     );
-    // Keep each right-anchored readout's distance from the right edge, so a resize re-pins it there.
-    this.rightHud = [this.livesText, healthLabel, ...this.healthPips].map((obj) => ({ obj, inset: this.scale.width - obj.x }));
-    // The left readouts, built at their base x; fitHudToSafeArea() shifts them past a notch.
-    this.leftHud = [
+    // Keep the corner labels in their own coordinate systems so scaling never changes the camera,
+    // individual pop animations or hit boxes. The crew chip gets the full width on its own row.
+    const survival = [this.livesText, healthLabel, ...this.healthPips];
+    for (const obj of survival) obj.x -= this.scale.width;
+    this.rightHud = this.add.container(0, 0, survival).setScrollFactor(0).setDepth(DEPTH.hud);
+    this.leftHud = this.add.container(0, 0, [
       titleText,
       ...this.hpPips,
       ...this.teamPips.flat(),
       ...this.royaleNameTexts,
       ...(this.cobIcon ? [this.cobIcon, this.hud] : []), // the counter exists on field stages only
-      this.powerPortrait,
-      this.powerChip,
-      this.royaleNextText,
-    ].filter((obj): obj is NonNullable<typeof obj> => obj !== undefined);
-    this.hudLeft = 0;
+      ...(this.royaleNextText ? [this.royaleNextText] : []),
+    ]).setScrollFactor(0).setDepth(DEPTH.hud);
+    this.crewHud = this.add.container(0, 0, [this.powerPill, this.powerPortrait, this.powerChip])
+      .setScrollFactor(0).setDepth(DEPTH.hud);
+    const leftWidth = Math.max(titleText.x + titleText.width, ...this.royaleNameTexts.map((name) => name.x + name.width));
+    this.hudRowWidth = this.royaleNextText ? 560 : leftWidth - healthLabel.x + healthLabel.width + 14;
     this.fitHudToSafeArea();
 
     // Boss-intro card: flash the boss poster centered, then fade. Pure presentation — the tween
@@ -837,24 +856,34 @@ export class PlayScene extends Phaser.Scene {
     else if (!this.introSeen && this.art.teamBoss?.card) this.showBossCard(this.art.teamBoss.card);
 
     const kb = this.input.keyboard;
-    // ESC/P toggle the break from the keyboard (the chrome button does it by mouse/touch).
     if (kb) {
-      this.keys = kb.addKeys('LEFT,RIGHT,UP,SPACE,A,D,W,J,K,L,Q,E,SHIFT,ESC,P') as Record<string, Phaser.Input.Keyboard.Key>;
-      const bindings = loadBindings();
-      for (const [action, code] of Object.entries(bindings)) {
-        // Confirm and back are menu bindings the chrome reads; play never does. Adding them here would
-        // make Phaser cancel Enter page-wide, so focused corner buttons ignored it during play.
-        if (action === 'confirm' || action === 'back') continue;
-        const token = code === 'Space'
-          ? 'SPACE'
-          : code === 'Escape'
-            ? 'ESC'
-            : code.startsWith('Key')
-              ? code.slice(3)
-              : code.replace(/^Arrow/, '').toUpperCase();
-        const keyCode = Phaser.Input.Keyboard.KeyCodes[token as keyof typeof Phaser.Input.Keyboard.KeyCodes];
-        if (typeof keyCode === 'number') this.keys[`ACTION_${action}`] = kb.addKey(keyCode);
-      }
+      const bind = () => {
+        kb.removeAllKeys(true, true);
+        const keys: Record<string, number> = {};
+        const codes = Phaser.Input.Keyboard.KeyCodes;
+        for (const [action, code] of Object.entries(keyboardBindings.get())) {
+          if (action === 'confirm' || action === 'back') continue;
+          const token = code === 'Escape' ? 'ESC' : code.replace(/^(Key|Arrow)/, '').toUpperCase();
+          const keyCode = codes[token as keyof typeof codes];
+          if (typeof keyCode === 'number') keys[action] = keyCode;
+        }
+        // Keep secondary shortcuts only while no primary binding claims that key.
+        const assigned = new Set(Object.values(keys));
+        for (const alias of ['LEFT', 'RIGHT', 'UP', 'W', 'K', 'SHIFT', 'P'] as const) {
+          if (!assigned.has(codes[alias])) keys[alias] = codes[alias];
+        }
+        this.keys = kb.addKeys(keys) as Record<string, Phaser.Input.Keyboard.Key>;
+      };
+      bind();
+      const unsubscribe = keyboardBindings.subscribe(() => {
+        bind();
+        this.refreshTutorialCue();
+      });
+      this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+        unsubscribe();
+        // Phaser keeps captures after destroying scene keys. Return them to the title controls.
+        kb.removeCapture(Object.values(this.keys).map((key) => key.keyCode));
+      });
     }
 
     // Break wiring: the React chrome's pause button emits pause/resume intents; PlayScene is the sole
@@ -912,7 +941,10 @@ export class PlayScene extends Phaser.Scene {
       this.learnTutorial('pause');
       this.audio.pauseMusic();
     }
-    else this.audio.resumeMusic();
+    else {
+      this.fitHudToSafeArea(); // text size may have changed in Settings
+      this.audio.resumeMusic();
+    }
     snapshot.set({ ...snapshot.get(), paused });
   }
 
@@ -958,10 +990,13 @@ export class PlayScene extends Phaser.Scene {
   // corners (viewport-fit=cover). Presentation only; nothing here reaches the sim.
   private fitHudToSafeArea(): void {
     const { width } = this.scale;
-    const { left, right } = hudSafeInsets(readSafeInsets(), this.game.canvas.getBoundingClientRect().width, width);
-    for (const obj of this.leftHud) obj.x += left - this.hudLeft;
-    this.hudLeft = left;
-    for (const { obj, inset } of this.rightHud) obj.x = width - inset - right;
+    const displayWidth = this.game.canvas.getBoundingClientRect().width;
+    const { left, right } = hudSafeInsets(readSafeInsets(), displayWidth, width);
+    const scale = hudScale(displayWidth / width, document.documentElement.dataset.textScale === 'large');
+    const rowScale = Math.min(scale, (width - left - right) / this.hudRowWidth);
+    this.leftHud.setX(left).setScale(rowScale);
+    this.rightHud.setX(width - right).setScale(rowScale);
+    this.crewHud.setX(left).setScale(scale);
   }
 
   private box(x: number, y: number, w: number, h: number): Aabb {
@@ -1356,13 +1391,13 @@ export class PlayScene extends Phaser.Scene {
     // On desktop it's always all-false (the controls never mount), so keyboard behaviour is identical.
     const down = (key: string): boolean => !!k?.[key]?.isDown;
     return {
-      left: down('ACTION_moveLeft') || down('LEFT') || down('A') || t.left || g.left,
-      right: down('ACTION_moveRight') || down('RIGHT') || down('D') || t.right || g.right,
-      jump: down('ACTION_jump') || down('UP') || down('W') || down('SPACE') || t.jump || g.jump,
-      attack: down('ACTION_attack') || down('J') || down('K') || t.attack || g.attack,
-      power: down('ACTION_power') || down('SHIFT') || down('L') || t.power || g.power,
-      ability: down('ACTION_ability') || t.ability === true || g.ability,
-      switchCharacter: down('ACTION_switchCharacter') || g.switchCharacter || this.pendingCharacterSwitch,
+      left: down('moveLeft') || down('LEFT') || t.left || g.left,
+      right: down('moveRight') || down('RIGHT') || t.right || g.right,
+      jump: down('jump') || down('UP') || down('W') || t.jump || g.jump,
+      attack: down('attack') || down('K') || t.attack || g.attack,
+      power: down('power') || down('SHIFT') || t.power || g.power,
+      ability: down('ability') || t.ability === true || g.ability,
+      switchCharacter: down('switchCharacter') || g.switchCharacter || this.pendingCharacterSwitch,
       ...(this.pendingPowerSelect ? { selectPower: this.pendingPowerSelect } : {}),
     };
   }
@@ -1382,18 +1417,20 @@ export class PlayScene extends Phaser.Scene {
     const tutorialCue = nextTutorialCue(
       this.tutorialProgress,
       this.tutorialDevice,
-      this.session.activePower !== 'none',
+      this.session.activePower === 'none' ? false : this.session.activePower,
+      keyboardBindings.get(),
     );
     const current = snapshot.get().tutorialCue;
-    if (current?.action === tutorialCue?.action && current?.text === tutorialCue?.text) return;
-    const nextSnapshot = { ...snapshot.get() };
+    if (current?.action === tutorialCue?.action && current?.text === tutorialCue?.text
+      && snapshot.get().tutorialDevice === this.tutorialDevice) return;
+    const nextSnapshot = { ...snapshot.get(), tutorialDevice: this.tutorialDevice };
     if (tutorialCue) nextSnapshot.tutorialCue = tutorialCue;
     else delete nextSnapshot.tutorialCue;
     snapshot.set(nextSnapshot);
   }
 
-  private learnTutorial(action: TutorialAction): void {
-    const next = learnTutorialAction(this.tutorialProgress, action);
+  private learnTutorial(action: TutorialAction, power?: CrewPower): void {
+    const next = learnTutorialAction(this.tutorialProgress, action, power);
     if (next === this.tutorialProgress) return;
     this.tutorialProgress = next;
     saveTutorialProgress(next);
@@ -1412,7 +1449,6 @@ export class PlayScene extends Phaser.Scene {
     if (input.left || input.right) this.learnTutorial('move');
     if (input.jump) this.learnTutorial('jump');
     if (input.attack) this.learnTutorial('attack');
-    if (input.power && this.session.activePower !== 'none') this.learnTutorial('power');
   }
 
   // The menu reflects the choice at once; the sim equips it from the next frame's recorded input, so
@@ -1494,6 +1530,7 @@ export class PlayScene extends Phaser.Scene {
   private publishCampaign(extra: { paused?: boolean; gameOver?: boolean; completed?: boolean; creditsRoll?: number; scoreAward?: import('@/ui/chrome/bus').ScoreAwardState; royaleAward?: RoyaleAward } = {}): void {
     const {
       tutorialCue: _previousTutorialCue,
+      loading: _previousLoading,
       scoreAward: _previousScoreAward,
       invisibility: _previousInvisibility,
       switchCharacterId: _previousSwitchCharacterId,
@@ -1504,7 +1541,8 @@ export class PlayScene extends Phaser.Scene {
     const tutorialCue = nextTutorialCue(
       this.tutorialProgress,
       this.tutorialDevice,
-      this.session.activePower !== 'none',
+      this.session.activePower === 'none' ? false : this.session.activePower,
+      keyboardBindings.get(),
     );
     snapshot.set({
       ...previousSnapshot,
@@ -1517,6 +1555,7 @@ export class PlayScene extends Phaser.Scene {
         remaining: this.world.player.invisibility?.remaining ?? 0,
         recharge: this.world.player.invisibility?.recharge ?? 0,
       } } : {}),
+      tutorialDevice: this.tutorialDevice,
       ...(tutorialCue ? { tutorialCue } : {}),
       ...extra,
     });
@@ -1562,7 +1601,7 @@ export class PlayScene extends Phaser.Scene {
   }
 
   override update(): void {
-    if (!this.world) return;
+    if (!this.world || this.pendingImages.length > 0) return;
     // The popcorn-volcano finale (presentation only): once armed on the terminal stage, animate the
     // eruption off a scene-local frame counter while the sim stays frozen. Above the freeze gate (and
     // the pause check) — this is the end-of-game celebration, and there is no failure state left.
@@ -1583,18 +1622,21 @@ export class PlayScene extends Phaser.Scene {
       }
       return;
     }
-    // Break toggle — checked BEFORE the freeze gate so ESC/P both pause AND resume. The chrome
+    // Break toggle — checked BEFORE the freeze gate so shortcuts both pause AND resume. The chrome
     // button routes through the same setPaused (via the pause/resume intents).
     const k = this.keys;
-    if (k && (Phaser.Input.Keyboard.JustDown(k.ESC!) || Phaser.Input.Keyboard.JustDown(k.P!))) {
+    const device = this.readGamepad();
+    // Consume the edge even inside Settings, so a held Start cannot resume on Done.
+    const justDown = (key: Phaser.Input.Keyboard.Key | undefined): boolean => !!key && Phaser.Input.Keyboard.JustDown(key);
+    const keyboardPause = justDown(k?.pause) || justDown(k?.P);
+    if (!breakPanelOpen.get() && (keyboardPause || (device.pause && !this.gamepadPauseHeld))) {
+      this.tutorialDevice = keyboardPause ? 'keyboard' : 'gamepad';
+      this.refreshTutorialCue();
       this.setPaused(!this.paused);
     }
-    const device = this.readGamepad();
-    if (device.pause && !this.gamepadPauseHeld) this.setPaused(!this.paused);
     this.gamepadPauseHeld = device.pause;
-    const justDown = (key: Phaser.Input.Keyboard.Key | undefined): boolean => !!key && Phaser.Input.Keyboard.JustDown(key);
-    const switchLeft = justDown(k?.ACTION_switchLeft) || justDown(k?.Q);
-    const switchRight = justDown(k?.ACTION_switchRight) || justDown(k?.E);
+    const switchLeft = justDown(k?.switchLeft);
+    const switchRight = justDown(k?.switchRight);
     if (!this.paused && (switchLeft || (device.switchLeft && !this.gamepadSwitchLeftHeld))) this.cycleCrewPower(-1);
     if (!this.paused && (switchRight || (device.switchRight && !this.gamepadSwitchRightHeld))) this.cycleCrewPower(1);
     this.gamepadSwitchLeftHeld = device.switchLeft;
@@ -1662,11 +1704,15 @@ export class PlayScene extends Phaser.Scene {
       } else if (visual) {
         let text = VISUAL_CUE[visual]!;
         if (visual === 'throw') text = throwCueText(this.world);
+        let rescuedPower: CrewPower | undefined;
         if (visual === 'free-ally') {
           const rescued = this.world.allies.find((ally, index) => ally.freed && !previous.allies[index]?.freed);
-          if (rescued && isCrewFriend(rescued.name)) text = rescuePowerCue(rescued.name);
+          if (rescued && isCrewFriend(rescued.name)) {
+            text = rescuePowerCue(rescued.name);
+            rescuedPower = CREW_POWER[rescued.name];
+          }
         }
-        snapshot.set({ ...snapshot.get(), visualCue: { id: this.world.frame, text } });
+        snapshot.set({ ...snapshot.get(), visualCue: { id: this.world.frame, text, ...(rescuedPower ? { rescuedPower } : {}) } });
       } else if (bossTells[0]) {
         // A sound-cue banner owns its frame (a slam lands on the frame it opens); tells fill the rest.
         const text = bossTells[0].type === 'open' ? STRINGS.bossOpen : STRINGS.bossBlocked;
@@ -1692,6 +1738,14 @@ export class PlayScene extends Phaser.Scene {
     // A crew-power press reads from this step's input and the state it was applied to.
     const powerUse = powerUseFx(previous, input, this.world);
     if (powerUse) this.applyFx(powerUse);
+    // A tap without a charge or a grounded bounce does not teach a trick. Long Reach
+    // extends a real swing, and losing a shield by switching friends is not a block.
+    if (powerUse?.type === 'power-use') this.learnTutorial('power', powerUse.power);
+    if (this.world.player.power === 'carrotReach' && cues.includes('swing')
+      && (input.selectPower ?? previous.player.power) === 'carrotReach') this.learnTutorial('power', 'carrotReach');
+    if (this.world.player.power === 'leafGuard' && fxEvents.some((event) => event.type === 'shield-block')) {
+      this.learnTutorial('power', 'leafGuard');
+    }
     const rb = this.world.boss;
     const kingRaging = (!!rb && rb.hp > 0 && !!bossCfg && activePhase(rb, bossCfg).rage === true) ||
       (this.world.teamBoss?.members.some((_, i) => this.memberRaging(i)) ?? false);
@@ -1803,14 +1857,14 @@ export class PlayScene extends Phaser.Scene {
         this.powerPortrait.setVisible(false);
       }
       // Redraw the rounded accent pill to fit the chip (item 6). Cheap; the label is short + stable.
-      const px = 60 + this.hudLeft;
+      const px = 60;
       const py = this.chipY;
       const padX = 9;
       const padY = 4;
       this.powerPill.clear();
       this.powerPill.fillStyle(this.chipFillInt, this.chipFillAlpha);
       this.powerPill.lineStyle(2, this.accentInt, 0.9);
-      const pillX = 11 + this.hudLeft;
+      const pillX = 11;
       const pillWidth = this.powerChip.width + padX * 2 + px - pillX;
       this.powerPill.fillRoundedRect(pillX, py - padY, pillWidth, this.powerChip.height + padY * 2, 9);
       this.powerPill.strokeRoundedRect(pillX, py - padY, pillWidth, this.powerChip.height + padY * 2, 9);

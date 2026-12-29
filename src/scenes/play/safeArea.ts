@@ -6,6 +6,13 @@ export interface SafeInsets {
   right: number;
 }
 
+// Scale the readouts independently of the camera. The 16px crew label should stay at least
+// 13 CSS pixels high on a narrow phone, with the same Large increment as the menus.
+export function hudScale(displayScale: number, large: boolean): number {
+  const normal = displayScale > 0 ? Math.max(1, 13 / (16 * displayScale)) : 1;
+  return normal * (large ? 1.18 : 1);
+}
+
 // The browser exposes the insets only through CSS env(), so read them off a throwaway probe.
 export function readSafeInsets(doc: Document = document): SafeInsets {
   const probe = doc.createElement('div');

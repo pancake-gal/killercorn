@@ -4,6 +4,7 @@ export const STRINGS = {
   start: "Mash 'Em",
   newGame: 'New Game',
   continueGame: 'Continue',
+  saveFailed: 'Save failed. New progress lasts until you reload or close this tab.',
   howToTitle: 'How To Play',
   howMove: 'Move: Arrows, A/D, stick, or touch',
   howJump: 'Jump: Space, W/Up, A button, or touch',
@@ -17,6 +18,8 @@ export const STRINGS = {
   world1Clear: 'Field Cleared!',
   bossDown: 'King Corn Popped!',
   loading: 'Buttering up...',
+  loadFailed: 'The stage didn’t load. Check your connection.',
+  retryLoad: 'Try Again',
   // Shown on the title screen only when another site embeds the game in a frame.
   publisherNotice: 'KILLER CORN is free to play from Pancake Gal.',
   // Field titles (campaign worlds 2-5 — field A holds the world's caged produce friend to free).

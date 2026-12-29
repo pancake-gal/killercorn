@@ -15,10 +15,11 @@
 
 import type { View } from '@/regime/derive';
 import type { CrewFriend, CrewPower } from '@/campaign/session';
-import type { TutorialCue } from '@/ui/tutorial';
+import type { TutorialCue, TutorialDevice } from '@/ui/tutorial';
 import type { StageScoreAward } from '@/score/complete';
 import type { RoyaleAward } from '@/royale/run';
 import type { RoyaleSpices } from '@/royale/spices';
+import { loadBindings } from '@/input/actions';
 
 // DOM -> Phaser. Player-initiated requests. More variants slot in here as chrome grows.
 //   start  — leave the title for character select.
@@ -36,6 +37,7 @@ export type ChromeIntent =
   | { type: 'resume' }
   | { type: 'select-power'; power: CrewPower }
   | { type: 'restart-stage' }
+  | { type: 'retry-load' }
   | { type: 'retry' }
   | { type: 'next-stage' } // the stage score card's Next button (PlayScene moves on once it may)
   | { type: 'quit-title' }
@@ -63,6 +65,7 @@ export type ScoreAwardState = StageScoreAward;
 //            `snapshot.set({ view })` call sites stay valid; readers coerce `!!paused`.
 export interface ChromeSnapshot {
   view: View;
+  loading?: { kid: string; stage: string; progress: number; failed?: boolean };
   titleReady?: boolean;
   paused?: boolean;
   canContinue?: boolean;
@@ -73,7 +76,8 @@ export interface ChromeSnapshot {
   creditsRoll?: number; // deterministic finale-frame token; Chrome rolls each token once
   campaign?: CampaignChromeState;
   scoreAward?: ScoreAwardState;
-  visualCue?: { id: number; text: string };
+  visualCue?: { id: number; text: string; rescuedPower?: CrewPower };
+  tutorialDevice?: TutorialDevice;
   tutorialCue?: TutorialCue;
   invisibility?: { remaining: number; recharge: number };
   switchCharacterId?: string; // current kid; absent when quick switching is locked
@@ -134,5 +138,9 @@ export function store<T>(initial: T) {
 }
 
 export const intent = channel<ChromeIntent>();
+// A nested menu (Settings or World Map) owns input until the player returns to the break.
+export const breakPanelOpen = store(false);
+// Remaps apply immediately, including on devices that block persistence.
+export const keyboardBindings = store(loadBindings());
 export const snapshot = store<ChromeSnapshot>({ view: 'title', titleReady: false });
 export const touch = store<TouchInput>({ left: false, right: false, jump: false, attack: false, power: false });

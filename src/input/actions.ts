@@ -33,6 +33,17 @@ export const DEFAULT_BINDINGS: ActionBindings = Object.freeze({
   back: 'Escape',
 });
 
+// Settings edits one key at a time. Swap primaries within the same context so a new
+// binding never takes away an action or fires two at once. Play and menus may share keys.
+export function remapBindings(current: ActionBindings, next: ActionBindings): ActionBindings {
+  const actions = Object.keys(current) as (keyof ActionBindings)[];
+  const changed = actions.find((action) => next[action] !== current[action]);
+  if (!changed) return current;
+  const menu = (action: keyof ActionBindings) => action === 'confirm' || action === 'back';
+  const conflict = actions.find((action) => menu(action) === menu(changed) && current[action] === next[changed]);
+  return conflict ? { ...next, [conflict]: current[changed] } : next;
+}
+
 export function serializeBindings(value: ActionBindings): string {
   return JSON.stringify({ schemaVersion: BINDINGS_SCHEMA_VERSION, ...value });
 }
@@ -45,7 +56,7 @@ export function parseBindings(json: string | null): ActionBindings {
     if (value.ability === undefined) value.ability = DEFAULT_BINDINGS.ability;
     if (value.switchCharacter === undefined) {
       // Adding a new action must not make an existing remap also switch the kid.
-      // PlayScene's movement/combat/crew aliases stay active even after a remap.
+      // Keep classic shortcuts free when adding the new action to an older save.
       const aliases = ['KeyA', 'KeyD', 'KeyW', 'KeyJ', 'KeyK', 'KeyL', 'KeyQ', 'KeyE'];
       const candidates = [DEFAULT_BINDINGS.switchCharacter, ...Array.from('ABCDEFGHIJKLMNOPQRSTUVWXYZ', (letter) => `Key${letter}`)];
       value.switchCharacter = candidates.find((code) => !aliases.includes(code) && !entries.some((key) => value[key] === code));

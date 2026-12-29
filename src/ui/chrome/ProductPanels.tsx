@@ -1,11 +1,13 @@
 import { HOME_SCREEN_STEPS, STRINGS } from '@/content/strings';
 import { CREDITS } from '@/content/credits';
+import { BONUS_CHARACTER_COPY } from '@/content/bonusCharacters';
 import { CAMPAIGN } from '@/campaign/definition';
 import type { CampaignChromeState } from './bus';
 import type { ScoreAwardState } from './bus';
 import { useDialogFocus } from './dialog';
+import { SaveNotice } from './SaveNotice';
 import { useEffect, useState } from 'react';
-import { loadHighScores, type GameScoreEntry, type LevelScoreEntry } from '@/score/highScores';
+import { levelRecords, loadHighScores, type GameScoreEntry, type LevelScoreEntry } from '@/score/highScores';
 import { CHARACTER_ROSTER } from '@/entities/player/characters';
 import { stageReplayGoals } from '@/score/goals';
 import { loadRoyaleRecord, type RoyaleScoreEntry } from '@/royale/record';
@@ -71,6 +73,7 @@ export function CompletionPanel({ campaign, ready = true, onReplay, onWorldMap, 
         <p className="eyebrow">FARM SAVED</p>
         <h2 className="pause-title">The Corn Is Good Again!</h2>
         <p>Five friends free. Three Corn King showdowns won.</p>
+        <SaveNotice />
         <div className="completion-crew" aria-label="Rescued crew celebration">
           {campaign.rescuedCrew.map((friend) => (
             <span key={friend}>
@@ -79,6 +82,7 @@ export function CompletionPanel({ campaign, ready = true, onReplay, onWorldMap, 
             </span>
           ))}
         </div>
+        <p>{BONUS_CHARACTER_COPY.victory}</p>
         <button type="button" className="btn-primary" disabled={!ready} onClick={() => onReplay(campaign.stageId)}>Replay Final Stage</button>
         <button type="button" className="btn-secondary" disabled={!ready} onClick={onWorldMap}>World Map</button>
         <button type="button" className="btn-secondary" onClick={onHighScores}>High Scores</button>
@@ -154,7 +158,10 @@ export function ScoreAward({ award, onNext }: { award: ScoreAwardState; onNext: 
           </p>
         )}
         {/* The card waits for the player (UX review #9). A jump or swing press also moves on. */}
-        <button type="button" className="btn-primary score-award-next" onClick={onNext}>{STRINGS.keepGoing}</button>
+        <div className="score-award-actions">
+          <SaveNotice />
+          <button type="button" className="btn-primary score-award-next" onClick={onNext}>{STRINGS.keepGoing}</button>
+        </div>
       </section>
     </div>
   );
@@ -271,6 +278,7 @@ export function WorldMapPanel({ campaign, onReplay, onClose }: {
   onClose: () => void;
 }) {
   const completed = new Set(campaign.completedStageIds);
+  const [scores] = useState(loadHighScores);
   const dialogRef = useDialogFocus(onClose);
   return (
     <div ref={dialogRef} className="pause-overlay" role="dialog" aria-modal="true" aria-label="World Map">
@@ -320,9 +328,14 @@ export function WorldMapPanel({ campaign, onReplay, onClose }: {
                     const title = stageTitle(level.titleId, level.id);
                     const isCompleted = completed.has(level.id);
                     const isCurrent = campaign.stageId === level.id && !isCompleted;
-                    const bestTime = clearTime(campaign.bestStageFrames?.[level.id]);
-                    const bestCobs = campaign.bestStageCobs?.[level.id];
-                    const bestScore = formatScore(campaign.bestStageScores?.[level.id]);
+                    const records = levelRecords(scores, level.id);
+                    const leader = scores.levels[level.id]?.[0];
+                    const frames = campaign.bestStageFrames?.[level.id];
+                    const cobs = campaign.bestStageCobs?.[level.id];
+                    const score = campaign.bestStageScores?.[level.id];
+                    const bestTime = clearTime(records ? Math.min(frames ?? Infinity, records.frames) : frames);
+                    const bestCobs = records ? Math.max(cobs ?? 0, records.cobs) : cobs;
+                    const bestScore = formatScore(leader ? Math.max(score ?? 0, leader.score) : score);
                     return (
                       <li key={level.id} data-state={isCompleted ? 'cleared' : isCurrent ? 'current' : 'locked'}>
                         <span className="world-map-node" aria-hidden="true">{isCompleted ? stageIndex === 2 ? '★' : '✓' : stageIndex + 1}</span>

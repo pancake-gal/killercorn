@@ -139,6 +139,7 @@ intent.on((i) => {
 // Seed the snapshot to the boot view first so the chrome renders the right screen on mount.
 // (A scene that introduces its own transition should likewise publish a snapshot here.)
 const ui = document.getElementById('ui');
+if (mount.bare) ui?.replaceChildren();
 if (ui && !mount.bare) {
   const saved = loadCampaign();
   snapshot.set({

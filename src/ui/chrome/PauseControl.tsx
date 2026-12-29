@@ -3,6 +3,7 @@ import { STRINGS } from '@/content/strings';
 import { CREW_POWER, type CrewFriend, type CrewPower } from '@/campaign/session';
 import { ControlIcon } from './ControlIcon';
 import { ACTIVATION_KEYS } from './dialog';
+import { SaveNotice } from './SaveNotice';
 
 export interface PauseControlProps {
   paused: boolean;
@@ -12,6 +13,7 @@ export interface PauseControlProps {
   onQuit?: () => void;
   rescuedCrew?: CrewFriend[];
   activePower?: CrewPower | 'none';
+  powerTip?: string;
   onSelectPower?: (power: CrewPower) => void;
   onSettings?: () => void;
   onWorldMap?: () => void;
@@ -28,7 +30,7 @@ const CREW_NAMES: Record<CrewFriend, string> = {
   banana: 'Banana: Peel Toss',
 };
 
-export function PauseControl({ paused, onPause, onResume, onRestart, onQuit, rescuedCrew = [], activePower = 'none', onSelectPower, onSettings, onWorldMap, restartLabel = STRINGS.restartStage }: PauseControlProps) {
+export function PauseControl({ paused, onPause, onResume, onRestart, onQuit, rescuedCrew = [], activePower = 'none', powerTip, onSelectPower, onSettings, onWorldMap, restartLabel = STRINGS.restartStage }: PauseControlProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const pauseRef = useRef<HTMLButtonElement>(null);
   const resumeRef = useRef<HTMLButtonElement>(null);
@@ -96,9 +98,11 @@ export function PauseControl({ paused, onPause, onResume, onRestart, onQuit, res
               })}
             </fieldset>
           )}
+          {powerTip && <p className="crew-power-hint" role="status">{powerTip}</p>}
           <button ref={resumeRef} type="button" className="btn-primary" data-testid="resume-button" onClick={onResume}>
             {STRINGS.resume}
           </button>
+          <SaveNotice />
           {onSettings && <button type="button" className="btn-secondary" onClick={onSettings}>Settings</button>}
           {onWorldMap && <button type="button" className="btn-secondary" onClick={onWorldMap}>World Map</button>}
           {onRestart && <button type="button" className="btn-secondary" data-testid="restart-button" onClick={onRestart}>{restartLabel}</button>}

@@ -16,7 +16,13 @@
     <!-- Phaser mounts into #game. data-regime on <html> drives --regime-accent (see src/styles/regime.css). -->
     <div id="game" data-testid="game-root"></div>
     <!-- React chrome (menus/HUD) mounts into #ui, layered over the canvas (src/ui/chrome). -->
-    <div id="ui" data-testid="ui-root"></div>
+    <div id="ui" data-testid="ui-root">
+      <div style="position:fixed;inset:0;display:grid;place-content:center;text-align:center;background:#190d24;color:white;font:700 1.1rem system-ui">
+        <p role="status">Loading Killer Corn…</p>
+        <noscript>Turn on JavaScript to play.</noscript>
+        <a style="padding:1rem;color:inherit" href="">Reload Game</a>
+      </div>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

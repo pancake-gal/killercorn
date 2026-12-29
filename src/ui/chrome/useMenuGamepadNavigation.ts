@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { menuGamepadActions, type MenuGamepadActions } from '@/input/actions';
+import { menuGamepadActions, type ActionBindings, type MenuGamepadActions } from '@/input/actions';
 
 const MENU_FOCUSABLE = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), [href], [tabindex]:not([tabindex="-1"])';
 const RELEASED: MenuGamepadActions = { previous: false, next: false, confirm: false, back: false };
@@ -30,8 +30,39 @@ function activateControl(active: HTMLElement | null): void {
   if (active instanceof HTMLButtonElement) active.click();
 }
 
-export function useMenuGamepadNavigation(enabled: boolean): void {
+function goBack(root: ParentNode, active: HTMLElement | null) {
+  const back = root.querySelector<HTMLButtonElement>('[data-gamepad-back="true"]');
+  if (back) back.click();
+  else active?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+}
+
+export function useMenuGamepadNavigation(enabled: boolean, bindings: ActionBindings): void {
   const previousRef = useRef<MenuGamepadActions>(RELEASED);
+
+  useEffect(() => {
+    if (!enabled) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.altKey || event.ctrlKey || event.metaKey) return;
+      const confirm = event.code === bindings.confirm && event.code !== 'Enter';
+      const back = event.code === bindings.back && event.code !== 'Escape';
+      if (!confirm && !back) return;
+      const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      // The score card also accepts play keys. Leave the event for Phaser if this menu
+      // shortcut has no target, including jump or swing assigned to Confirm or Back.
+      const dialog = document.querySelector('[role="dialog"][aria-modal="true"]');
+      if (confirm && !active?.matches(MENU_FOCUSABLE)) return;
+      if (back && !dialog && !document.querySelector('[data-gamepad-back="true"]')) return;
+      // Arrow navigation on native form controls takes precedence over shortcuts.
+      if (event.code.startsWith('Arrow') && active?.matches('input,select')) return;
+      event.stopPropagation();
+      event.preventDefault();
+      if (event.repeat) return;
+      if (confirm) activateControl(active);
+      else goBack(dialog ?? document.body, active);
+    };
+    document.addEventListener('keydown', onKey, true);
+    return () => document.removeEventListener('keydown', onKey, true);
+  }, [enabled, bindings]);
 
   useEffect(() => {
     previousRef.current = RELEASED;
@@ -52,9 +83,7 @@ export function useMenuGamepadNavigation(enabled: boolean): void {
       const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 
       if (current.back && !previous.back) {
-        const back = root.querySelector<HTMLButtonElement>('[data-gamepad-back="true"]');
-        if (back) back.click();
-        else active?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        goBack(root, active);
       } else if (current.confirm && !previous.confirm) {
         activateControl(active);
       } else if ((current.next && !previous.next) || (current.previous && !previous.previous)) {

@@ -1,8 +1,13 @@
+import { DEFAULT_BINDINGS, type ActionBindings } from '@/input/actions';
+import { crewPowerTip, keyboardTip } from '@/content/controls';
+import type { CrewPower } from '@/campaign/session';
+
 export type TutorialAction = 'move' | 'jump' | 'attack' | 'power' | 'pause';
 
 export type TutorialDevice = 'keyboard' | 'gamepad' | 'touch';
 
-export type TutorialProgress = Record<TutorialAction, boolean>;
+// Older saves record a single power press. It cannot tell us which tricks actually worked.
+export type TutorialProgress = Record<TutorialAction, boolean> & { usedPowers?: CrewPower[] };
 
 export interface TutorialCue {
   action: TutorialAction;
@@ -24,14 +29,7 @@ export const DEFAULT_TUTORIAL_PROGRESS: TutorialProgress = {
   pause: false,
 };
 
-const LABELS: Record<TutorialDevice, Record<TutorialAction, string>> = {
-  keyboard: {
-    move: 'MOVE • A/D OR ARROWS',
-    jump: 'JUMP • SPACE',
-    attack: 'SWING • J',
-    power: 'CREW POWER • L',
-    pause: 'FIELD BREAK • ESC',
-  },
+const LABELS = {
   gamepad: {
     move: 'MOVE • LEFT STICK',
     jump: 'JUMP • A BUTTON',
@@ -51,7 +49,12 @@ const LABELS: Record<TutorialDevice, Record<TutorialAction, string>> = {
 export function learnTutorialAction(
   progress: TutorialProgress,
   action: TutorialAction,
+  usedPower?: CrewPower,
 ): TutorialProgress {
+  if (action === 'power' && usedPower) {
+    const used = progress.usedPowers ?? [];
+    return used.includes(usedPower) ? progress : { ...progress, power: true, usedPowers: [...used, usedPower] };
+  }
   if (progress[action]) return progress;
   return { ...progress, [action]: true };
 }
@@ -59,14 +62,19 @@ export function learnTutorialAction(
 export function nextTutorialCue(
   progress: TutorialProgress,
   device: TutorialDevice,
-  hasPower: boolean,
+  power: boolean | CrewPower,
+  bindings: ActionBindings = DEFAULT_BINDINGS,
 ): TutorialCue | undefined {
   const order: TutorialAction[] = ['move', 'jump', 'attack'];
-  if (hasPower) order.push('power');
+  if (typeof power === 'string' && !progress.usedPowers?.includes(power)) {
+    return { action: 'power', text: crewPowerTip(power, device, bindings) };
+  }
+  if (power === true) order.push('power');
   order.push('pause');
 
   const action = order.find((candidate) => !progress[candidate]);
-  return action ? { action, text: LABELS[device][action] } : undefined;
+  if (!action) return undefined;
+  return { action, text: device === 'keyboard' ? keyboardTip(action, bindings) : LABELS[device][action] };
 }
 
 function browserStorage(): TutorialStorage | undefined {
@@ -100,6 +108,7 @@ export function loadTutorialProgress(
     ) {
       return { ...DEFAULT_TUTORIAL_PROGRESS };
     }
+    if (!Array.isArray(progress.usedPowers)) delete progress.usedPowers;
     return { ...DEFAULT_TUTORIAL_PROGRESS, ...progress };
   } catch {
     return { ...DEFAULT_TUTORIAL_PROGRESS };

@@ -13,6 +13,7 @@ export interface CampaignSceneNavigator {
 
 function retainedSnapshotWithoutCompletion() {
   const {
+    loading: _previousLoading,
     creditsRoll: _previousCreditsRoll,
     scoreAward: _previousScoreAward,
     invisibility: _previousInvisibility,

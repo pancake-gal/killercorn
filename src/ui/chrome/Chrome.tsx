@@ -3,10 +3,11 @@
 // view synchronously on mount, so a snapshot set before React subscribes is never missed.
 // Player actions go back out as intents (src/main.ts maps them to Phaser-owned transitions).
 
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { intent, snapshot } from './bus';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { breakPanelOpen, intent, keyboardBindings, snapshot } from './bus';
 import { TitleScreen } from './TitleScreen';
 import { CharacterSelect } from './CharacterSelect';
+import { StageLoading } from './StageLoading';
 import { CharacterSwitchControl } from './CharacterSwitchControl';
 import { AudioControl } from './AudioControl';
 import { FullscreenControl } from './FullscreenControl';
@@ -16,11 +17,12 @@ import { SettingsPanel } from './SettingsPanel';
 import { AddToHomePanel, CompletionPanel, CreditsPanel, DisclosuresPanel, GameOverPanel, HighScoresPanel, ScoreAward, StartOverPanel, WorldMapPanel } from './ProductPanels';
 import { canOfferHomeScreen, homeScreen, homeScreenSteps, openInstallPrompt } from './homeScreen';
 import { applySettings, loadSettings, saveSettings } from '@/settings/settings';
-import { loadBindings, saveBindings } from '@/input/actions';
+import { remapBindings, saveBindings } from '@/input/actions';
 import { audioSettings, setMusicVolume, setSfxVolume, setVolume } from '@/audio/bus';
 import { useMenuGamepadNavigation } from './useMenuGamepadNavigation';
 import { PublisherNotice } from './PublisherNotice';
 import { invisibilityStatus } from '@/content/bonusCharacters';
+import { crewPowerTip } from '@/content/controls';
 import { RoyalePanel, RoyaleResultPanel } from './RoyalePanel';
 import { ROYALE_COPY } from '@/content/royale';
 import { hasCampaignVictory } from '@/campaign/save';
@@ -33,6 +35,7 @@ const VISUAL_CUE_MS = 2_000;
 
 export function Chrome() {
   const view = useSyncExternalStore(snapshot.subscribe, () => snapshot.get().view);
+  const loading = useSyncExternalStore(snapshot.subscribe, () => snapshot.get().loading);
   const paused = useSyncExternalStore(snapshot.subscribe, () => !!snapshot.get().paused);
   const canContinue = useSyncExternalStore(snapshot.subscribe, () => !!snapshot.get().canContinue);
   const campaignVictory = useSyncExternalStore(snapshot.subscribe, () => !!snapshot.get().campaignVictory);
@@ -46,6 +49,7 @@ export function Chrome() {
   const campaign = useSyncExternalStore(snapshot.subscribe, () => snapshot.get().campaign);
   const visualCue = useSyncExternalStore(snapshot.subscribe, () => snapshot.get().visualCue);
   const tutorialCue = useSyncExternalStore(snapshot.subscribe, () => snapshot.get().tutorialCue);
+  const tutorialDevice = useSyncExternalStore(snapshot.subscribe, () => snapshot.get().tutorialDevice ?? 'keyboard');
   const scoreAward = useSyncExternalStore(snapshot.subscribe, () => snapshot.get().scoreAward);
   const royale = useSyncExternalStore(snapshot.subscribe, () => snapshot.get().royale);
   const royaleAward = useSyncExternalStore(snapshot.subscribe, () => snapshot.get().royaleAward);
@@ -55,14 +59,24 @@ export function Chrome() {
   const homeScreenState = useSyncExternalStore(homeScreen.subscribe, homeScreen.get);
   const [homeScreenDevice] = useState(canOfferHomeScreen);
   const [panel, setPanel] = useState<LocalPanel>(null);
+  useLayoutEffect(() => {
+    if (!paused || !panel) return;
+    breakPanelOpen.set(true);
+    return () => breakPanelOpen.set(false);
+  }, [paused, panel]);
   const [dismissedCreditsRoll, setDismissedCreditsRoll] = useState<number | undefined>();
   const [gameSettings, setGameSettings] = useState(loadSettings);
-  const [bindings, setBindings] = useState(loadBindings);
+  const bindings = useSyncExternalStore(keyboardBindings.subscribe, keyboardBindings.get);
   // Each published cue is a fresh object, so identity (not the frame id, which repeats after a
   // retry) marks the one whose moment has passed. The live region stays mounted between cues.
   const [expiredCue, setExpiredCue] = useState<typeof visualCue>();
+  const powerTip = campaign && campaign.activePower !== 'none'
+    ? crewPowerTip(campaign.activePower, tutorialDevice, bindings) : undefined;
+  // Repeat the hint during every rescue celebration, even on replays of a learned trick.
+  const controlTip = visualCue?.rescuedPower && visualCue.rescuedPower === campaign?.activePower && visualCue !== expiredCue
+    ? powerTip : tutorialCue?.text;
   const autoCredits = creditsRoll !== undefined && creditsRoll !== dismissedCreditsRoll;
-  useMenuGamepadNavigation(view !== 'level' || paused || panel !== null || gameOver || completed || autoCredits || !!scoreAward || !!royaleAward);
+  useMenuGamepadNavigation(view !== 'level' || !!loading?.failed || paused || panel !== null || gameOver || completed || autoCredits || !!scoreAward || !!royaleAward, bindings);
   // Boss Royale opens with the first campaign victory (read from the device each title render).
   const royaleUnlocked = view === 'title' && hasCampaignVictory();
   const liveControls = !gameOver && !completed && !autoCredits && !scoreAward && !royaleAward;
@@ -95,7 +109,9 @@ export function Chrome() {
     return () => clearTimeout(timer);
   }, [visualCue]);
 
-  // The mute control is always available; the title and character-select screens render for their
+  if (loading) return <StageLoading {...loading} />;
+
+  // The title and character-select screens render for their
   // own views. The pause control shows only during gameplay (`level` covers play AND boss arenas —
   // the snapshot view stays 'level' across a run, only the regime accent flips). All are presentation
   // + intent-emitters; none drives the sim. (Dev-only edge: `?dev=overworld` also reports 'level', so
@@ -137,6 +153,7 @@ export function Chrome() {
           onQuit={() => intent.emit({ type: 'quit-title' })}
           rescuedCrew={campaign?.rescuedCrew ?? []}
           activePower={campaign?.activePower ?? 'none'}
+          {...(powerTip ? { powerTip } : {})}
           onSelectPower={(power) => intent.emit({ type: 'select-power', power })}
           onSettings={() => setPanel('settings')}
           {...(campaign && campaign.completedStageIds.length > 0 ? { onWorldMap: () => setPanel('world-map') } : {})}
@@ -197,7 +214,7 @@ export function Chrome() {
           value={gameSettings}
           onChange={changeSettings}
           bindings={bindings}
-          onBindingsChange={setBindings}
+          onBindingsChange={(next) => keyboardBindings.set(remapBindings(bindings, next))}
           volume={volume}
           onVolumeChange={setVolume}
           musicVolume={musicVolume}
@@ -235,9 +252,9 @@ export function Chrome() {
           onClose={() => setPanel(null)}
         />
       )}
-      {view === 'level' && !paused && !gameOver && !completed && !autoCredits && !bossIntro && tutorialCue && (
+      {view === 'level' && !paused && !gameOver && !completed && !autoCredits && !bossIntro && controlTip && (
         <div className="tutorial-coach" role="note" aria-label="Control tip" aria-live="polite">
-          {tutorialCue.text}
+          {controlTip}
         </div>
       )}
       {scoreAward && !autoCredits && <ScoreAward award={scoreAward} onNext={() => intent.emit({ type: 'next-stage' })} />}

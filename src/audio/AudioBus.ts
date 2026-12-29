@@ -36,6 +36,8 @@ export class AudioBus {
   private scene: Phaser.Scene;
   private music: MusicSound | undefined;
   private musicLayers = new Set<MusicSound>();
+  private pendingFieldMusic: (() => void) | undefined;
+  private musicPaused = false;
   private offSettings: () => void;
   private offUi: () => void;
 
@@ -57,8 +59,22 @@ export class AudioBus {
     }
   }
 
+  // Called after preload. A loop that arrives during a break waits for resume. A stopped scene
+  // discards the callback, even if its last download completes while leaving the stage.
+  playFieldMusic(id: string, startFraction = 0): void {
+    const start = () => this.playMusic(id, { startFraction });
+    if (this.scene.cache.audio.exists(id)) return start();
+    this.pendingFieldMusic = start;
+    AudioBus.preload(this.scene, [id]);
+    this.scene.load.once(Phaser.Loader.Events.COMPLETE, () => {
+      if (!this.musicPaused) this.pendingFieldMusic?.();
+    });
+    this.scene.load.start();
+  }
+
   playMusic(id: string, options: { startFraction?: number; preservePhase?: boolean; fadeMs?: number } = {}): void {
     if (!this.scene.cache.audio.exists(id)) return;
+    this.pendingFieldMusic = undefined;
     const previous = this.music;
     if (previous?.key === id && previous.isPlaying) return;
 
@@ -93,6 +109,7 @@ export class AudioBus {
   }
 
   stopMusic(): void {
+    this.pendingFieldMusic = undefined;
     for (const layer of this.musicLayers) this.releaseMusic(layer);
     this.musicLayers.clear();
     this.music = undefined;
@@ -101,10 +118,13 @@ export class AudioBus {
   // Pause/resume the bed on a break (presentation only — the sim is frozen by the scene, this just
   // hushes the loop so a break isn't scored over blaring music). Safe no-ops if nothing is playing.
   pauseMusic(): void {
+    this.musicPaused = true;
     for (const layer of this.musicLayers) if (layer.isPlaying) layer.pause();
   }
 
   resumeMusic(): void {
+    this.musicPaused = false;
+    this.pendingFieldMusic?.();
     for (const layer of this.musicLayers) if (layer.isPaused) layer.resume();
   }
 

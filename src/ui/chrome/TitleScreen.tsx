@@ -8,6 +8,7 @@ import { STRINGS } from '@/content/strings';
 import { assetPath } from '@/assets/resolve';
 import { focusIfIdle } from './focusIfIdle';
 import { RotateHint } from './RotateHint';
+import { SaveNotice } from './SaveNotice';
 import { ROYALE_COPY } from '@/content/royale';
 
 export interface TitleScreenProps {
@@ -47,6 +48,7 @@ export function TitleScreen({ canContinue, ready = true, onNewGame, onContinue, 
           {STRINGS.title}
         </h1>
         <p className="chrome-tagline">{STRINGS.tagline}</p>
+        <SaveNotice />
         <RotateHint />
         {/* With a save, Continue is the bright default so a returning kid keeps playing. */}
         <div className="chrome-actions">

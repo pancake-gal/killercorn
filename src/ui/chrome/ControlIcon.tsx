@@ -8,6 +8,7 @@ export type ControlIconName =
   | 'jump'
   | 'sword'
   | 'power'
+  | 'hide'
   | 'pause'
   | 'fullscreen-enter'
   | 'fullscreen-exit'
@@ -35,6 +36,8 @@ export function ControlIcon({ name }: { name: ControlIconName }) {
         );
       case 'power':
         return <path d="m12 3.7 2.35 4.76 5.25.76-3.8 3.7.9 5.23L12 15.68l-4.7 2.47.9-5.23-3.8-3.7 5.25-.76L12 3.7Z" />;
+      case 'hide':
+        return <path d="M3 3l18 18M9 5.6a10 10 0 0 1 3-.5c4.5 0 8.2 3.1 10 6.9a15 15 0 0 1-3.1 4.2M6 7.1A15 15 0 0 0 2 12c1.8 3.8 5.5 6.9 10 6.9 1.6 0 3.1-.4 4.4-1M10 10a3 3 0 0 0 4 4" />;
       case 'pause':
         return <><path d="M8.5 6.5v11" /><path d="M15.5 6.5v11" /></>;
       case 'fullscreen-enter':

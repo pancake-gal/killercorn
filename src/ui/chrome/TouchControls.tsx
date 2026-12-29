@@ -43,7 +43,7 @@ export interface TouchControlsProps {
   abilityAvailable?: boolean;
 }
 
-type TouchIconName = Extract<ControlIconName, 'left' | 'right' | 'jump' | 'sword' | 'power'>;
+type TouchIconName = Extract<ControlIconName, 'left' | 'right' | 'jump' | 'sword' | 'power' | 'hide'>;
 
 const FIELD_ATTR = 'data-touch-field';
 
@@ -153,7 +153,7 @@ export function TouchControls({ powerAvailable = true, abilityAvailable = false 
 
   return (
     <div className="touch-controls" data-testid="touch-controls" ref={rootRef}>
-      {abilityAvailable && btn('ability', 'touch-ability', BONUS_CHARACTER_COPY.ability, 'power', 'HIDE', 'touch-btn touch-act touch-ability')}
+      {abilityAvailable && btn('ability', 'touch-ability', BONUS_CHARACTER_COPY.ability, 'hide', 'HIDE', 'touch-btn touch-act touch-ability')}
       <div className="touch-pad">
         {btn('left', 'touch-left', 'Move left', 'left', 'LEFT', 'touch-btn touch-dir')}
         {btn('right', 'touch-right', 'Move right', 'right', 'RIGHT', 'touch-btn touch-dir')}

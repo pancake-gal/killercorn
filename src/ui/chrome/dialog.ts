@@ -25,13 +25,12 @@ export function useDialogFocus(onClose?: () => void) {
     focusable()[0]?.focus({ preventScroll: true });
 
     const onKeyDown = (event: KeyboardEvent) => {
+      // All keys belong to this modal. In particular, leave native slider/select arrows alone
+      // and keep the game's pause shortcut away from the stage behind Settings.
+      event.stopPropagation();
       if (event.key === 'Escape') {
         event.preventDefault();
         onCloseRef.current?.();
-        return;
-      }
-      if (ACTIVATION_KEYS.has(event.key)) {
-        event.stopPropagation();
         return;
       }
       const controls = focusable();

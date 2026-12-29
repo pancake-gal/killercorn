@@ -1,6 +1,7 @@
 import { deserializeCampaign, serializeCampaign, type CampaignSession } from './session';
 import { readStorage, removeStorage, writeStorage } from '@/core/storage';
 import { loadHighScores } from '@/score/highScores';
+import { tabStorage } from './tabStorage';
 
 export const CAMPAIGN_SAVE_KEY = 'killercorn.campaign.v1';
 export const CAMPAIGN_RECOVERY_KEY = 'killercorn.campaign.recovery';
@@ -12,15 +13,7 @@ export interface StorageLike {
   removeItem(key: string): void;
 }
 
-function browserStorage(): StorageLike | null {
-  try {
-    return typeof localStorage === 'undefined' ? null : localStorage;
-  } catch {
-    return null;
-  }
-}
-
-export function saveCampaign(session: CampaignSession, storage: StorageLike | null = browserStorage()): boolean {
+export function saveCampaign(session: CampaignSession, storage: StorageLike | null = tabStorage): boolean {
   // Bank the first victory before a new run can replace the completed save.
   if (session.completed || hasCampaignVictory(storage)) {
     writeStorage(storage, CAMPAIGN_VICTORY_KEY, 'true');
@@ -28,7 +21,7 @@ export function saveCampaign(session: CampaignSession, storage: StorageLike | nu
   return writeStorage(storage, CAMPAIGN_SAVE_KEY, serializeCampaign(session));
 }
 
-export function hasCampaignVictory(storage: StorageLike | null = browserStorage()): boolean {
+export function hasCampaignVictory(storage: StorageLike | null = tabStorage): boolean {
   if (readStorage(storage, CAMPAIGN_VICTORY_KEY) === 'true') return true;
   const raw = readStorage(storage, CAMPAIGN_SAVE_KEY);
   if (raw) {
@@ -41,7 +34,7 @@ export function hasCampaignVictory(storage: StorageLike | null = browserStorage(
   return loadHighScores(storage).game.length > 0;
 }
 
-export function loadCampaign(storage: StorageLike | null = browserStorage()): CampaignSession | null {
+export function loadCampaign(storage: StorageLike | null = tabStorage): CampaignSession | null {
   const raw = readStorage(storage, CAMPAIGN_SAVE_KEY);
   if (!raw) return null;
   try {
@@ -53,7 +46,7 @@ export function loadCampaign(storage: StorageLike | null = browserStorage()): Ca
 }
 
 export function clearCampaign(
-  storage: StorageLike | null = browserStorage(),
+  storage: StorageLike | null = tabStorage,
   options: { includeRecovery?: boolean } = {},
 ): void {
   if (hasCampaignVictory(storage)) writeStorage(storage, CAMPAIGN_VICTORY_KEY, 'true');
@@ -61,6 +54,6 @@ export function clearCampaign(
   if (options.includeRecovery) removeStorage(storage, CAMPAIGN_RECOVERY_KEY);
 }
 
-export function hasCampaignSave(storage: StorageLike | null = browserStorage()): boolean {
+export function hasCampaignSave(storage: StorageLike | null = tabStorage): boolean {
   return readStorage(storage, CAMPAIGN_SAVE_KEY) !== null;
 }
