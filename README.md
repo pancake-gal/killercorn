@@ -1,11 +1,15 @@
 # KILLER CORN
 
-The corn has gone bad.
+The corn has gone bad. Pick a farm kid, hop over spiked cobs, and rescue five
+friends in this free browser platformer from Pancake Gal. Each friend gives you
+a new move. Beat King Corn to unlock Boss Royale.
 
-KILLER CORN is a deterministic, kid-friendly 2D side-scroller: a Phaser fixed-step
-simulation with React menu chrome, in TypeScript on Vite. Rescue the good produce,
-dodge spiked corn, and take the fight to King Corn across an 18-stage campaign with
-permanent crew powers, save/continue, and full keyboard/touch support.
+**[Killer Corn homepage](https://killercorn.com/)** · **[Play now](https://killercorn.com/play/)**
+
+![Fred jumps over a kernel creep in Cornfield Sunrise](docs/media/screens/world-1-jump.webp)
+
+Play all 18 stages with a keyboard, gamepad, or touch controls. Progress saves
+in your browser. [See the controls](https://killercorn.com/#howto).
 
 ## Run it
 
@@ -25,6 +29,9 @@ npm run landing   # serve the landing page from docs/
 ```
 
 ## Design rules
+
+The game uses a fixed-step Phaser simulation with React menus, built with
+TypeScript and Vite.
 
 No runtime AI. No unseeded randomness. No wall-clock simulation logic. Identical
 starting state and input frames must reproduce the same run.
